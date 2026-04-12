@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "sessions": {
+    "053e1c8bb95f40e5a862a31f361fcf89": [
+      {
+        "expertId": "SeniorDeveloper",
+        "name": "Will",
+        "profession": "高级开发工程师",
+        "avatarUrl": "https://acc-1258344699.cos.accelerate.myqcloud.com/workbuddy/experts/avatars/02-Engineering/SeniorDeveloper/SeniorDeveloper.png",
+        "promptUrl": "https://acc-1258344699.cos.accelerate.myqcloud.com/workbuddy/experts/experts/02-Engineering/SeniorDeveloper/SeniorDeveloper_zh.md",
+        "usedAt": 1775995437880,
+        "industryId": "all"
+      }
+    ]
+  },
+  "lastUpdated": 1775997772027
+}
