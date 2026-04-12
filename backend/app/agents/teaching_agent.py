@@ -337,3 +337,15 @@ class TeachingAgent:
         except Exception as e:
             logger.error(f"教学辅助智能体处理失败: {e}")
             return f"教学辅助服务暂时不可用，请稍后重试。\n（{str(e)}）"
+
+
+# 全局单例
+_teaching_agent: TeachingAgent | None = None
+
+
+def get_teaching_agent() -> TeachingAgent:
+    """获取教学智能体单例"""
+    global _teaching_agent
+    if _teaching_agent is None:
+        _teaching_agent = TeachingAgent()
+    return _teaching_agent

@@ -252,9 +252,9 @@ class DispatchAgent:
         return role_map.get(state.get("user_role", ""), "learning")
 
     async def _call_learning_agent(self, state: DispatchState) -> dict:
-        """调用个性化学习智能体"""
-        from app.agents.learning_agent import LearningAgent
-        agent = LearningAgent()
+        """调用个性化学习智能体（单例）"""
+        from app.agents.learning_agent import get_learning_agent
+        agent = get_learning_agent()
         response = await agent.handle(
             user_id=state["user_id"],
             user_role=state["user_role"],
@@ -264,9 +264,9 @@ class DispatchAgent:
         return {"agent_response": response}
 
     async def _call_teaching_agent(self, state: DispatchState) -> dict:
-        """调用教学辅助智能体"""
-        from app.agents.teaching_agent import TeachingAgent
-        agent = TeachingAgent()
+        """调用教学辅助智能体（单例）"""
+        from app.agents.teaching_agent import get_teaching_agent
+        agent = get_teaching_agent()
         response = await agent.handle(
             user_id=state["user_id"],
             user_role=state["user_role"],
@@ -276,9 +276,9 @@ class DispatchAgent:
         return {"agent_response": response}
 
     async def _call_system_agent(self, state: DispatchState) -> dict:
-        """调用系统管理智能体"""
-        from app.agents.system_agent import SystemManagementAgent
-        agent = SystemManagementAgent()
+        """调用系统管理智能体（单例）"""
+        from app.agents.system_agent import get_system_agent
+        agent = get_system_agent()
         response = await agent.handle(
             user_id=state["user_id"],
             user_role=state["user_role"],

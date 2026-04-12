@@ -72,9 +72,10 @@ async def manage_user(
     username: str | None = None,
     role: str | None = None,
     is_active: bool | None = None,
+    caller_role: str = "admin",
 ) -> str:
     """
-    用户管理操作。
+    用户管理操作（仅管理员可用）。
     
     Args:
         action: 操作类型 list/get/update/disable/enable
@@ -82,10 +83,15 @@ async def manage_user(
         username: 用户名（用于查询）
         role: 新角色
         is_active: 是否启用
+        caller_role: 调用者角色（内部参数，用于权限校验）
     
     Returns:
         操作结果JSON
     """
+    # 权限校验：只有管理员可以操作
+    if caller_role != "admin":
+        return json.dumps({"error": "权限不足：用户管理操作仅限管理员"}, ensure_ascii=False)
+
     try:
         from app.models.user import User
         
@@ -264,6 +270,9 @@ class SystemManagementAgent:
                 for tool_call in response.tool_calls:
                     tool_name = tool_call["name"]
                     tool_args = tool_call["args"]
+                    # 注入调用者角色，确保权限校验
+                    if tool_name == "manage_user" and "caller_role" not in tool_args:
+                        tool_args["caller_role"] = user_role
                     if tool_name in tool_map:
                         result = await tool_map[tool_name].ainvoke(tool_args)
                         tool_results.append(f"[{tool_name}]: {result}")
@@ -281,3 +290,15 @@ class SystemManagementAgent:
         except Exception as e:
             logger.error(f"系统管理智能体处理失败: {e}")
             return f"系统管理服务暂时不可用。\n（{str(e)}）"
+
+
+# 全局单例
+_system_agent: SystemManagementAgent | None = None
+
+
+def get_system_agent() -> SystemManagementAgent:
+    """获取系统管理智能体单例"""
+    global _system_agent
+    if _system_agent is None:
+        _system_agent = SystemManagementAgent()
+    return _system_agent

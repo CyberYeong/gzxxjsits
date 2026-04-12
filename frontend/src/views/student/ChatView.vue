@@ -131,6 +131,7 @@
 
 <script setup lang="ts">
 import { ref, nextTick, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { chatApi } from '@/api/index'
 import { marked } from 'marked'
@@ -143,6 +144,7 @@ interface Message {
   time: Date
 }
 
+const route = useRoute()
 const authStore = useAuthStore()
 const user = authStore.user
 const userInitial = user?.real_name?.[0] || 'U'
@@ -206,30 +208,50 @@ async function sendMessage() {
   thinking.value = true
   await scrollToBottom()
 
+  // 创建助手消息占位（流式追加内容）
+  const assistantMsgId = (Date.now() + 1).toString()
+  messages.value.push({
+    id: assistantMsgId,
+    role: 'assistant',
+    content: '',
+    agent: '',
+    time: new Date(),
+  })
+  const assistantIdx = messages.value.length - 1
+
   try {
-    const res = await chatApi.send({
-      content,
-      session_id: currentSessionId.value,
-    }) as any
-
-    currentSessionId.value = res.session_id
-    currentAgent.value = agentLabels[res.agent] || res.agent
-
-    messages.value.push({
-      id: (Date.now() + 1).toString(),
-      role: 'assistant',
-      content: res.response,
-      agent: res.agent,
-      time: new Date(),
-    })
-  } catch (err) {
-    messages.value.push({
-      id: (Date.now() + 1).toString(),
-      role: 'assistant',
-      content: '抱歉，AI服务暂时不可用，请稍后重试。请确保 Ollama 服务已启动。',
-      time: new Date(),
-    })
-  } finally {
+    await chatApi.stream(
+      { content, session_id: currentSessionId.value },
+      {
+        onMeta: (meta) => {
+          currentSessionId.value = meta.session_id
+          currentAgent.value = agentLabels[meta.agent] || meta.agent
+          messages.value[assistantIdx].agent = meta.agent
+        },
+        onToken: (token) => {
+          // 逐 token 追加到助手消息
+          messages.value[assistantIdx].content += token
+          // 自动滚动到底部
+          scrollToBottom()
+        },
+        onDone: () => {
+          thinking.value = false
+          scrollToBottom()
+        },
+        onError: (error) => {
+          // 如果助手消息还是空的，填入错误提示
+          if (!messages.value[assistantIdx].content) {
+            messages.value[assistantIdx].content = '抱歉，AI服务暂时不可用，请稍后重试。请确保 Ollama 服务已启动。'
+          }
+          thinking.value = false
+          scrollToBottom()
+        },
+      }
+    )
+  } catch {
+    if (!messages.value[assistantIdx].content) {
+      messages.value[assistantIdx].content = '抱歉，AI服务暂时不可用，请稍后重试。'
+    }
     thinking.value = false
     await scrollToBottom()
   }
@@ -270,6 +292,12 @@ async function loadSession(sessionId: string) {
 
 onMounted(() => {
   loadSessions()
+  // P0-3: 支持从其他页面跳转自动发送问题
+  const q = route.query.q as string
+  if (q) {
+    inputText.value = q
+    nextTick(() => sendMessage())
+  }
 })
 </script>
 
@@ -517,6 +545,11 @@ onMounted(() => {
 @keyframes bounce {
   0%, 60%, 100% { transform: translateY(0); }
   30% { transform: translateY(-8px); }
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* 输入区 */

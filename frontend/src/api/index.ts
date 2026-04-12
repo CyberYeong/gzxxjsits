@@ -1,8 +1,85 @@
 import http from './http'
 
+/**
+ * SSE 流式对话 —— 使用 fetch + ReadableStream 逐事件读取
+ * @param data 请求参数
+ * @param onMeta  收到 meta 事件回调
+ * @param onToken 收到 token 事件回调
+ * @param onDone  收到 done 事件回调
+ * @param onError 收到 error 事件回调
+ */
+export async function chatStream(data: {
+  content: string
+  session_id?: string
+}, callbacks: {
+  onMeta?: (meta: { session_id: string; agent: string; routing: any }) => void
+  onToken?: (content: string) => void
+  onDone?: (data: { session_id: string }) => void
+  onError?: (error: { message: string }) => void
+}) {
+  const token = localStorage.getItem('token')
+  const res = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(data),
+  })
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: '请求失败' }))
+    callbacks.onError?.({ message: err.detail || '请求失败' })
+    return
+  }
+
+  const reader = res.body?.getReader()
+  if (!reader) {
+    callbacks.onError?.({ message: '无法读取流' })
+    return
+  }
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+
+    buffer += decoder.decode(value, { stream: true })
+
+    // 按双换行分割 SSE 事件
+    const parts = buffer.split('\n\n')
+    buffer = parts.pop() || ''
+
+    for (const part of parts) {
+      let eventType = ''
+      let eventData = ''
+      for (const line of part.split('\n')) {
+        if (line.startsWith('event: ')) eventType = line.slice(7)
+        else if (line.startsWith('data: ')) eventData = line.slice(6)
+      }
+
+      if (!eventType || !eventData) continue
+
+      try {
+        const parsed = JSON.parse(eventData)
+        if (eventType === 'meta') callbacks.onMeta?.(parsed)
+        else if (eventType === 'token') callbacks.onToken?.(parsed.content)
+        else if (eventType === 'done') callbacks.onDone?.(parsed)
+        else if (eventType === 'error') callbacks.onError?.(parsed)
+      } catch {
+        // 忽略解析失败的行
+      }
+    }
+  }
+}
+
 export const chatApi = {
   send: (data: { content: string; session_id?: string }) =>
     http.post('/chat/send', data),
+  /** SSE 流式发送（推荐使用） */
+  stream: chatStream,
   getHistory: (sessionId?: string, limit = 50) =>
     http.get('/chat/history', { params: { session_id: sessionId, limit } }),
   getSessions: (limit = 20) =>

@@ -146,7 +146,7 @@ async def generate_practice_question(
     chapter: int, difficulty: int = 3, q_type: str = "single"
 ) -> str:
     """
-    根据知识点和难度生成练习题目。
+    根据知识点和难度生成练习题目，并持久化到题库。
     
     Args:
         chapter: 考点编号 1-10
@@ -187,6 +187,40 @@ async def generate_practice_question(
             question_json = json.loads(content[start:end])
             question_json["chapter"] = chapter
             question_json["chapter_name"] = chapter_info["name"]
+
+            # 持久化到 Question 表
+            try:
+                from app.models.course import Question, KnowledgePoint
+
+                # 尝试匹配知识点
+                kp = await KnowledgePoint.filter(chapter=chapter).first()
+
+                # 将选项 dict 转为 list 格式（与现有题库一致）
+                options_list = []
+                if isinstance(question_json.get("options"), dict):
+                    for key in ["A", "B", "C", "D"]:
+                        if key in question_json["options"]:
+                            options_list.append({
+                                "key": key,
+                                "text": question_json["options"][key],
+                            })
+
+                saved = await Question.create(
+                    knowledge_point=kp,
+                    q_type=q_type if q_type in ("single", "multiple", "fill", "code") else "single",
+                    difficulty=difficulty,
+                    stem=question_json.get("stem", ""),
+                    options=options_list if options_list else question_json.get("options", []),
+                    answer=question_json.get("answer", ""),
+                    analysis=question_json.get("analysis", ""),
+                    source="ai_generated",
+                    tags=[chapter_info["name"], f"考点{chapter}", f"难度{difficulty}"],
+                )
+                question_json["id"] = saved.id
+                logger.info(f"AI生成题目已持久化: id={saved.id}, 考点={chapter}")
+            except Exception as db_err:
+                logger.warning(f"AI题目持久化失败(不影响使用): {db_err}")
+
             return json.dumps(question_json, ensure_ascii=False)
     except Exception as e:
         logger.error(f"题目生成解析失败: {e}")
@@ -364,3 +398,15 @@ class LearningAgent:
         except Exception as e:
             logger.error(f"学习智能体处理失败: {e}")
             return f"抱歉，在处理你的请求时遇到了问题。请尝试重新描述你的问题，或联系老师帮助。\n\n（错误信息：{str(e)}）"
+
+
+# 全局单例
+_learning_agent: LearningAgent | None = None
+
+
+def get_learning_agent() -> LearningAgent:
+    """获取学习智能体单例"""
+    global _learning_agent
+    if _learning_agent is None:
+        _learning_agent = LearningAgent()
+    return _learning_agent
