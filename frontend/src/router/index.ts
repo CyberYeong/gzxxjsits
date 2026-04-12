@@ -29,6 +29,10 @@ const routes = [
       { path: 'path', name: 'StudentPath', component: () => import('@/views/student/LearningPathView.vue') },
       { path: 'assignments', name: 'StudentAssignments', component: () => import('@/views/student/AssignmentsView.vue') },
       { path: 'classes', name: 'StudentClasses', component: () => import('@/views/student/ClassesView.vue') },
+      { path: 'codelab', name: 'StudentCodeLab', component: () => import('@/views/student/CodeLabView.vue') },
+      { path: 'exam', name: 'StudentExam', component: () => import('@/views/student/ExamView.vue') },
+      { path: 'exam/history', name: 'StudentExamHistory', component: () => import('@/views/student/ExamView.vue') },
+      { path: 'wrong', name: 'StudentWrongQuestions', component: () => import('@/views/student/WrongQuestionsView.vue') },
     ],
   },
   // 教师端
@@ -42,7 +46,7 @@ const routes = [
       { path: 'classes', name: 'TeacherClasses', component: () => import('@/views/teacher/ClassesView.vue') },
       { path: 'analytics', name: 'TeacherAnalytics', component: () => import('@/views/teacher/AnalyticsView.vue') },
       { path: 'assignments', name: 'TeacherAssignments', component: () => import('@/views/teacher/AssignmentsView.vue') },
-      { path: 'chat', name: 'TeacherChat', component: () => import('@/views/student/ChatView.vue') },
+      { path: 'chat', name: 'TeacherChat', component: () => import('@/views/teacher/ChatView.vue') },
     ],
   },
   // 管理员端

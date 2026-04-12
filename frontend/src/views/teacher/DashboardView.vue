@@ -120,9 +120,7 @@ const quickActions = [
 ]
 
 const aiTips = ref([
-  { id: 1, icon: '💡', text: '建议重点复习"算法与问题解决"考点，该考点是近年学业水平考试的高频考点。' },
-  { id: 2, icon: '📈', text: 'Python第三方库的练习题数量相对较少，可以通过AI生成更多练习题来丰富题库。' },
-  { id: 3, icon: '🎯', text: '定期为学生生成个性化学习路径，可以有效提高学习效率和备考针对性。' },
+  { id: 1, icon: '💡', text: '正在获取AI教学建议...' },
 ])
 
 onMounted(async () => {
@@ -133,6 +131,29 @@ onMounted(async () => {
     const totalStudents = classes.value.reduce((sum: number, c: any) => sum + (c.member_count || 0), 0)
     stats.value[1].value = String(totalStudents)
   } catch {}
+
+  // 尝试通过 AI 获取动态教学建议（非阻塞，失败时保留默认）
+  try {
+    const tipRes = await chatApi.send({
+      content: '请用3条简短的中文建议帮我分析高中信息技术教学当前应关注的重点，每条20字以内，格式：图标+建议',
+    }) as any
+    if (tipRes.response) {
+      const lines = tipRes.response.split('\n').filter((l: string) => l.trim())
+      const icons = ['💡', '📈', '🎯']
+      aiTips.value = lines.slice(0, 3).map((line: string, i: number) => ({
+        id: i + 1,
+        icon: icons[i] || '💡',
+        text: line.replace(/^[\d\.\-\*\s]+/, '').trim().slice(0, 60),
+      }))
+    }
+  } catch {
+    // AI 不可用时使用默认建议
+    aiTips.value = [
+      { id: 1, icon: '💡', text: '建议重点复习"算法与问题解决"考点，该考点是近年学业水平考试的高频考点。' },
+      { id: 2, icon: '📈', text: 'Python第三方库的练习题数量相对较少，可以通过AI生成更多练习题来丰富题库。' },
+      { id: 3, icon: '🎯', text: '定期为学生生成个性化学习路径，可以有效提高学习效率和备考针对性。' },
+    ]
+  }
 })
 </script>
 

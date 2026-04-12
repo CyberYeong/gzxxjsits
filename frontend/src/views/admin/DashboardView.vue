@@ -105,10 +105,10 @@ const roleDistribution = ref([
 ])
 
 const agents = ref([
-  { name: 'dispatch', label: '🔀 调度智能体', status: 'active', model: 'qwen3:30b' },
-  { name: 'learning', label: '📚 学习智能体', status: 'active', model: 'qwen3:30b' },
-  { name: 'teaching', label: '👨‍🏫 教学智能体', status: 'active', model: 'qwen3:30b' },
-  { name: 'system', label: '⚙️ 系统智能体', status: 'active', model: 'qwen3:30b' },
+  { name: 'dispatch', label: '🔀 调度智能体', status: 'active', model: '加载中...' },
+  { name: 'learning', label: '📚 学习智能体', status: 'active', model: '加载中...' },
+  { name: 'teaching', label: '👨‍🏫 教学智能体', status: 'active', model: '加载中...' },
+  { name: 'system', label: '⚙️ 系统智能体', status: 'active', model: '加载中...' },
 ])
 
 const recentLogs = ref<any[]>([])
@@ -144,6 +144,19 @@ onMounted(async () => {
   try {
     const logRes = await adminApi.getLogs({ limit: 10 })
     recentLogs.value = logRes.logs || []
+  } catch {}
+
+  // 动态加载智能体模型配置
+  try {
+    const configRes = await adminApi.getAgentConfigs() as any
+    const configs = configRes.configs || []
+    for (const cfg of configs) {
+      const agent = agents.value.find(a => a.name === cfg.agent_name)
+      if (agent) {
+        agent.model = cfg.model_name || '未知模型'
+        agent.status = cfg.is_enabled !== false ? 'active' : 'idle'
+      }
+    }
   } catch {}
 })
 </script>

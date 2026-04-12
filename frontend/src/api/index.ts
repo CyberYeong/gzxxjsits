@@ -112,6 +112,16 @@ export const learningApi = {
     http.post('/learning/assignments/submit', data),
   // 学生端班级（只读）
   getMyClasses: () => http.get('/learning/classes'),
+  // 模拟考试
+  startExam: (data: { total_questions: number; time_limit_minutes: number }) =>
+    http.post('/learning/exam/start', data),
+  submitExam: (data: { session_id: number; answers: Record<string, string> }) =>
+    http.post('/learning/exam/submit', data),
+  getExamHistory: () => http.get('/learning/exam/history'),
+  // 错题本
+  getWrongQuestions: (params?: { chapter?: number; page?: number; page_size?: number }) =>
+    http.get('/learning/wrong-questions', { params }),
+  getWrongQuestionStats: () => http.get('/learning/wrong-questions/stats'),
 }
 
 export const teachingApi = {
