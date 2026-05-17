@@ -40,10 +40,10 @@
           :key="key"
           class="option-item"
           :class="getOptionClass(key, currentRetryQuestion)"
-          @click="retryAnswer = getOptKey(opt, key)"
+          @click="retryAnswer = key"
         >
-          <span class="option-key">{{ getOptKey(opt, key) }}</span>
-          <span class="option-text">{{ getOptText(opt) }}</span>
+          <span class="option-key">{{ key }}</span>
+          <span class="option-text">{{ opt }}</span>
         </div>
       </div>
 
@@ -85,13 +85,13 @@
             <div class="wrong-options" v-if="q.options">
               <div v-for="(opt, key) in q.options" :key="key" class="option-row"
                 :class="{
-                  'is-correct': getOptKey(opt, key) === q.correct_answer,
-                  'is-wrong': getOptKey(opt, key) === q.my_answer && q.my_answer !== q.correct_answer,
+                  'is-correct': key === q.correct_answer,
+                  'is-wrong': key === q.my_answer && q.my_answer !== q.correct_answer,
                 }">
-                <span class="opt-key">{{ getOptKey(opt, key) }}</span>
-                <span class="opt-text">{{ getOptText(opt) }}</span>
-                <el-icon v-if="getOptKey(opt, key) === q.correct_answer"><Check /></el-icon>
-                <el-icon v-if="getOptKey(opt, key) === q.my_answer && q.my_answer !== q.correct_answer"><Close /></el-icon>
+                <span class="opt-key">{{ key }}</span>
+                <span class="opt-text">{{ opt }}</span>
+                <el-icon v-if="key === q.correct_answer"><Check /></el-icon>
+                <el-icon v-if="key === q.my_answer && key !== q.correct_answer"><Close /></el-icon>
               </div>
             </div>
             <div class="analysis-text" v-if="q.analysis">{{ q.analysis }}</div>
@@ -142,16 +142,6 @@ const currentRetryQuestion = computed(() => {
   return questions.value[retryIndex.value]
 })
 
-function getOptKey(opt: any, idx: number): string {
-  if (typeof opt === 'object' && opt.key) return opt.key
-  return String.fromCharCode(65 + idx)
-}
-
-function getOptText(opt: any): string {
-  if (typeof opt === 'object' && opt.text) return opt.text
-  return String(opt)
-}
-
 function getOptionClass(key: string, q: any) {
   if (!retrySubmitted.value) return retryAnswer.value === key ? 'selected' : ''
   if (key === q.correct_answer) return 'correct'
@@ -166,6 +156,7 @@ function nextRetry() {
 }
 
 async function loadQuestions() {
+  retryMode.value = false  // 切换筛选时退出重练模式
   try {
     const params: any = { page: currentPage.value, page_size: pageSize }
     if (selectedChapter.value) params.chapter = selectedChapter.value

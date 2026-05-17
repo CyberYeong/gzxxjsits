@@ -83,16 +83,16 @@
               <span class="q-type-tag">{{ q.type === 'single' ? '单选' : q.type === 'multiple' ? '多选' : q.type === 'fill' ? '填空' : '综合' }}</span>
             </div>
             <div class="q-stem">{{ q.stem }}</div>
-            <div v-if="q.options && q.options.length > 0" class="q-options">
+            <div v-if="q.options && Object.keys(q.options).length > 0" class="q-options">
               <div
-                v-for="opt in q.options"
-                :key="opt"
+                v-for="(text, key) in q.options"
+                :key="key"
                 class="q-option"
-                :class="{ selected: answers[String(q.id)] === opt[0] }"
-                @click="selectAnswer(q.id, opt[0])"
+                :class="{ selected: answers[String(q.id)] === key }"
+                @click="selectAnswer(q.id, key)"
               >
-                <span class="opt-letter">{{ opt[0] }}</span>
-                <span class="opt-text">{{ opt.substring(opt.indexOf('.') + 1) || opt }}</span>
+                <span class="opt-letter">{{ key }}</span>
+                <span class="opt-text">{{ text }}</span>
               </div>
             </div>
             <div v-else class="q-input">

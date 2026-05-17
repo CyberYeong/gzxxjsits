@@ -1,5 +1,5 @@
 """
-AI 对话路由 —— 统一调度入口，支持 SSE 流式输出
+AI 对话路由 —— 统一调度入口，支持 SSE 真正流式输出
 """
 import time
 import uuid
@@ -76,13 +76,13 @@ async def send_message(
     )
 
 
-@router.post("/stream", summary="发送消息到智能体（SSE流式输出）")
+@router.post("/stream", summary="发送消息到智能体（SSE真正流式输出）")
 async def stream_message(
     req: ChatRequest,
     current_user: User = Depends(get_current_user),
 ):
     """
-    SSE 流式对话入口 —— 逐 token 推送 AI 响应
+    SSE 真正流式对话入口 —— 逐 token 推送 AI 响应
     事件格式:
       event: meta        data: {session_id, agent, routing}
       event: token       data: {content}
@@ -94,63 +94,47 @@ async def stream_message(
 
     session_id = req.session_id or f"{current_user.id}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
 
+    # 先保存用户消息
+    await ChatMessage.create(
+        user=current_user,
+        session_id=session_id,
+        role="user",
+        content=req.content,
+        agent_type="dispatch",
+    )
+
     async def event_generator() -> AsyncGenerator[str, None]:
         full_response = ""
-        agent_name = "dispatch"
-        routing_info = {}
 
         try:
-            # 保存用户消息
-            await ChatMessage.create(
-                user=current_user,
-                session_id=session_id,
-                role="user",
-                content=req.content,
-                agent_type="dispatch",
-            )
-
             dispatch = get_dispatch_agent()
 
-            # 先执行路由决策获取 meta 信息
-            result = await dispatch.invoke(
+            async for event_type, data in dispatch.invoke_stream(
                 user_id=current_user.id,
                 user_role=current_user.role,
                 content=req.content,
                 session_id=session_id,
-            )
+            ):
+                if event_type == "meta":
+                    yield f"event: meta\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
-            agent_name = result.get("agent", "dispatch")
-            routing_info = result.get("routing", {})
-            full_response = result.get("response", "")
+                elif event_type == "token":
+                    full_response += data.get("content", "")
+                    yield f"event: token\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
-            # 发送 meta 事件
-            meta_data = json.dumps({
-                "session_id": session_id,
-                "agent": agent_name,
-                "routing": routing_info,
-            }, ensure_ascii=False)
-            yield f"event: meta\ndata: {meta_data}\n\n"
+                elif event_type == "done":
+                    # 保存助手完整响应（使用 done 事件中的 agent 字段）
+                    await ChatMessage.create(
+                        user=current_user,
+                        session_id=session_id,
+                        role="assistant",
+                        content=full_response,
+                        agent_type=data.get("agent", "dispatch"),
+                    )
+                    yield f"event: done\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
-            # 流式逐段推送（模拟逐 token 效果）
-            # 将完整响应按合理长度切分推送
-            chunk_size = 4  # 每次推送 4 个字符，模拟 token 级流式
-            for i in range(0, len(full_response), chunk_size):
-                chunk = full_response[i:i + chunk_size]
-                token_data = json.dumps({"content": chunk}, ensure_ascii=False)
-                yield f"event: token\ndata: {token_data}\n\n"
-
-            # 保存助手完整响应
-            await ChatMessage.create(
-                user=current_user,
-                session_id=session_id,
-                role="assistant",
-                content=full_response,
-                agent_type=agent_name,
-            )
-
-            # 发送完成事件
-            done_data = json.dumps({"session_id": session_id}, ensure_ascii=False)
-            yield f"event: done\ndata: {done_data}\n\n"
+                elif event_type == "error":
+                    yield f"event: error\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
         except Exception as e:
             error_data = json.dumps({"message": str(e)}, ensure_ascii=False)

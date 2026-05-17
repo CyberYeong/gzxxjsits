@@ -1,0 +1,166 @@
+# ============================================================
+# 高中信息技术智能辅导系统 (qjnxits) - Docker Compose 部署
+# ============================================================
+#
+# 使用方法:
+#   docker compose -f docker-compose.prod.yml -p qjnxits up -d
+#
+# 停止服务:
+#   docker compose -f docker-compose.prod.yml -p qjnxits down
+#
+# 查看日志:
+#   docker compose -f docker-compose.prod.yml -p qjnxits logs -f backend
+#
+# 注意:
+#   - Ollama 需要在宿主机上运行（Docker 容器通过 host.docker.internal 访问）
+#   - Windows 确保 Docker Desktop 已开启 host.docker.internal 支持
+#   - 端口已避开 Windows Hyper-V 保留范围（7777-9622）
+# ============================================================
+
+services:
+  # ---- MySQL 8.0 ----
+  mysql:
+    image: mysql:8.0
+    container_name: qjnxits-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:-qjnxits2025secure}
+      MYSQL_DATABASE: ${MYSQL_DB:-qjnxits}
+      MYSQL_CHARSET: utf8mb4
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --default-authentication-plugin=caching_sha2_password
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - qjnxits-net
+
+  # ---- Redis 7 ----
+  redis:
+    image: redis:7-alpine
+    container_name: qjnxits-redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - qjnxits-net
+
+  # ---- ChromaDB 向量数据库 ----
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: qjnxits-chroma
+    restart: unless-stopped
+    ports:
+      - "9630:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - IS_PERSISTENT=TRUE
+      - ANONYMIZED_TELEMETRY=FALSE
+    networks:
+      - qjnxits-net
+
+  # ---- MinIO 对象存储 ----
+  minio:
+    image: minio/minio:latest
+    container_name: qjnxits-minio
+    restart: unless-stopped
+    ports:
+      - "9640:9000"
+      - "9641:9001"
+    volumes:
+      - minio_data:/data
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin123}
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      - qjnxits-net
+
+  # ---- 后端 FastAPI ----
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: qjnxits-backend
+    restart: unless-stopped
+    env_file:
+      - .env.docker
+    environment:
+      # 确保数据库连接指向容器内部服务名
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      REDIS_HOST: redis
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: 8000
+    ports:
+      - "9650:8888"
+    volumes:
+      - backend_logs:/app/logs
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8888/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - qjnxits-net
+
+  # ---- 前端 Nginx ----
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: qjnxits-frontend
+    restart: unless-stopped
+    ports:
+      - "7080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - qjnxits-net
+
+volumes:
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local
+  chroma_data:
+    driver: local
+  minio_data:
+    driver: local
+  backend_logs:
+    driver: local
+
+networks:
+  qjnxits-net:
+    driver: bridge

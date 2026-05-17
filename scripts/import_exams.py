@@ -260,10 +260,12 @@ def import_to_db(questions: list[dict], source_file: str) -> tuple[int, int]:
         else:
             difficulty = 4
 
-        # 格式化选项
-        options_json = []
+        # 格式化选项 - 统一为 {"A": "选项内容", "B": "选项内容"} 对象格式
+        options_dict = {}
         if options:
-            options_json = [f"{o['label']}.{o['text']}" for o in options if o.get("text")]
+            for o in options:
+                if o.get("text"):
+                    options_dict[o["label"].upper()] = o["text"]
 
         # 如果有子题，追加到题干
         final_stem = stem
@@ -281,7 +283,7 @@ def import_to_db(questions: list[dict], source_file: str) -> tuple[int, int]:
                 q_type,
                 difficulty,
                 final_stem,
-                json.dumps(options_json, ensure_ascii=False) if options_json else json.dumps([]),
+                json.dumps(options_dict, ensure_ascii=False) if options_dict else json.dumps({}),
                 "",  # 答案待补
                 f"来源: {source_file}",
                 "exam",

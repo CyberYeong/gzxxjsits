@@ -5,6 +5,7 @@
 from __future__ import annotations
 import json
 from datetime import datetime
+from typing import AsyncGenerator
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_core.tools import tool
@@ -245,15 +246,18 @@ class SystemManagementAgent:
         session_id: str,
     ) -> str:
         """处理管理请求"""
-        messages = [
-            SystemMessage(content=SYSTEM_MANAGEMENT_PROMPT),
-            HumanMessage(content=f"""
+        # 加载历史上下文
+        from app.agents.learning_agent import load_chat_history
+        history = await load_chat_history(user_id, session_id)
+
+        messages = [SystemMessage(content=SYSTEM_MANAGEMENT_PROMPT)]
+        messages.extend(history)
+        messages.append(HumanMessage(content=f"""
 管理员ID: {user_id}
 管理请求: {content}
 
 请根据请求提供管理支持，必要时调用相关工具。
-"""),
-        ]
+"""))
 
         try:
             response = await self.llm_with_tools.ainvoke(messages)
@@ -290,6 +294,35 @@ class SystemManagementAgent:
         except Exception as e:
             logger.error(f"系统管理智能体处理失败: {e}")
             return f"系统管理服务暂时不可用。\n（{str(e)}）"
+
+    async def handle_stream(
+        self,
+        user_id: int,
+        user_role: str,
+        content: str,
+        session_id: str,
+    ) -> AsyncGenerator[str, None]:
+        """流式处理管理请求 — 纯 LLM 流式输出，不绑定工具"""
+        from app.agents.learning_agent import load_chat_history
+        history = await load_chat_history(user_id, session_id)
+
+        messages = [SystemMessage(content=SYSTEM_MANAGEMENT_PROMPT)]
+        messages.extend(history)
+        messages.append(HumanMessage(content=f"""
+管理员ID: {user_id}
+管理请求: {content}
+
+请基于你的专业知识直接回答。如需执行用户管理、系统配置等操作，请建议管理员使用对应的系统管理功能。
+"""))
+
+        try:
+            async for chunk in self.llm.astream(messages):
+                if chunk.content:
+                    yield chunk.content
+
+        except Exception as e:
+            logger.error(f"系统管理智能体流式处理失败: {e}")
+            yield f"\n\n系统管理服务暂时不可用。\n（{str(e)}）"
 
 
 # 全局单例

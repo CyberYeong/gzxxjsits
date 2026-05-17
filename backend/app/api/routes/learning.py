@@ -2,6 +2,7 @@
 学习路由 —— 学生端学习功能（增强版）
 新增：学习地图API、学生端作业API
 """
+import re
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from datetime import datetime
@@ -13,6 +14,50 @@ from app.models.course import KnowledgePoint, Question
 from app.models.assessment import Assignment, AssignmentSubmission
 
 router = APIRouter(prefix="/learning", tags=["个性化学习"])
+
+
+def normalize_options(options) -> dict:
+    """将各种格式的选项统一为 {"A": "...", "B": "...", "C": "...", "D": "..."} 格式
+    
+    支持的输入格式：
+    1. {"A": "...", "B": "..."} — 已标准化的对象
+    2. ["A.选项内容", "B.选项内容"] — 真题导入的数组格式（含前缀）
+    3. ["选项内容", "选项内容"] — 纯文本数组
+    4. [{"label": "A", "text": "..."}] — 解析中间格式
+    """
+    if not options:
+        return {}
+    
+    # 已经是标准对象格式
+    if isinstance(options, dict):
+        # 检查值是否还带着 A. 前缀（双重格式问题）
+        result = {}
+        for key, val in options.items():
+            if isinstance(val, str):
+                # 去掉开头的 "A." "B." 等前缀
+                val = re.sub(r'^[A-Da-d][\.．、:：]\s*', '', val)
+            result[key] = val
+        return result
+    
+    # 数组格式
+    if isinstance(options, list):
+        result = {}
+        for i, item in enumerate(options):
+            if isinstance(item, dict):
+                # {"label": "A", "text": "..."} 格式
+                label = item.get("label", chr(65 + i))
+                text = item.get("text", "")
+                result[label.upper()] = text
+            elif isinstance(item, str):
+                # "A.选项内容" 或纯文本
+                match = re.match(r'^([A-Da-d])[\.．、:：]\s*(.*)', item)
+                if match:
+                    result[match.group(1).upper()] = match.group(2).strip()
+                else:
+                    result[chr(65 + i)] = item.strip()
+        return result
+    
+    return {}
 
 
 # ========= 学习路径 =========
@@ -71,11 +116,11 @@ async def get_learning_map(current_user: User = Depends(get_current_student)):
         kp_by_chapter[kp.chapter].append(kp)
         kp_id_to_chapter[kp.id] = kp.chapter
 
-    # 批量查询每个知识点的题数
+    # 批量查询每个知识点的题数（只统计有答案的）
     all_kp_ids = list(kp_id_to_chapter.keys())
     question_counts_raw = await Question.filter(
         knowledge_point_id__in=all_kp_ids, is_active=True
-    ).group_by("knowledge_point_id").annotate(
+    ).exclude(answer="").exclude(answer=None).group_by("knowledge_point_id").annotate(
         q_count=Count("id"),
     ).values("knowledge_point_id", "q_count")
     question_counts = {r["knowledge_point_id"]: r["q_count"] for r in question_counts_raw}
@@ -159,10 +204,10 @@ async def get_chapters():
         kp_by_chapter[kp.chapter].append(kp)
         all_kp_ids.append(kp.id)
 
-    # 批量查询题目数量
+    # 批量查询题目数量（只统计有答案的）
     question_counts_raw = await Question.filter(
         knowledge_point_id__in=all_kp_ids, is_active=True
-    ).group_by("knowledge_point_id").annotate(
+    ).exclude(answer="").exclude(answer=None).group_by("knowledge_point_id").annotate(
         q_count=Count("id"),
     ).values("knowledge_point_id", "q_count")
     question_counts = {r["knowledge_point_id"]: r["q_count"] for r in question_counts_raw}
@@ -223,18 +268,18 @@ async def start_practice(
     kps = await KnowledgePoint.filter(chapter=req.chapter)
     kp_ids = [kp.id for kp in kps]
     
-    # 从题库抽题（先精确匹配难度，不够则扩展）
+    # 从题库抽题（先精确匹配难度，不够则扩展）—— 只抽有答案的题
     questions = await Question.filter(
         knowledge_point_id__in=kp_ids,
         difficulty=req.difficulty,
         is_active=True,
-    ).limit(req.question_count)
+    ).exclude(answer="").exclude(answer=None).limit(req.question_count)
     
     if len(questions) < req.question_count:
         extra = await Question.filter(
             knowledge_point_id__in=kp_ids,
             is_active=True,
-        ).limit(req.question_count).exclude(id__in=[q.id for q in questions])
+        ).exclude(answer="").exclude(answer=None).limit(req.question_count).exclude(id__in=[q.id for q in questions])
         questions = list(questions) + list(extra)
     
     questions = questions[:req.question_count]
@@ -258,7 +303,7 @@ async def start_practice(
                 "id": q.id,
                 "stem": q.stem,
                 "type": q.q_type,
-                "options": q.options,
+                "options": normalize_options(q.options),
                 "difficulty": q.difficulty,
             }
             for q in questions
@@ -415,7 +460,7 @@ async def get_assignment_detail(
                     "id": q.id,
                     "stem": q.stem,
                     "type": q.q_type,
-                    "options": q.options,
+                    "options": normalize_options(q.options),
                     "difficulty": q.difficulty,
                 })
     
@@ -581,23 +626,23 @@ async def start_exam(
     selected_questions = []
 
     for chapter in range(1, 11):
-        # 获取该考点的题目
+        # 获取该考点的题目（必须有答案）
         chapter_qs = await Question.filter(
             knowledge_point__chapter=chapter,
             is_active=True,
-        ).all()
+        ).exclude(answer="").exclude(answer=None).all()
         if not chapter_qs:
-            # 如果该考点没有题目，尝试无知识点关联的
-            chapter_qs = await Question.filter(is_active=True).order_by("?").limit(questions_per_chapter).all()
+            # 如果该考点没有有答案的题目，跳过
+            continue
 
         count = questions_per_chapter + (1 if chapter <= remaining else 0)
         sampled = random.sample(list(chapter_qs), min(count, len(chapter_qs)))
         selected_questions.extend(sampled)
 
-    # 不足时从全部题库补充
+    # 不足时从全部题库补充（必须有答案）
     if len(selected_questions) < req.total_questions:
         existing_ids = {q.id for q in selected_questions}
-        extra_qs = await Question.filter(is_active=True).exclude(id__in=existing_ids).order_by("?").limit(
+        extra_qs = await Question.filter(is_active=True).exclude(answer="").exclude(answer=None).exclude(id__in=existing_ids).order_by("?").limit(
             req.total_questions - len(selected_questions)
         ).all()
         selected_questions.extend(extra_qs)
@@ -624,7 +669,7 @@ async def start_exam(
             "id": q.id,
             "q_type": q.q_type,
             "stem": q.stem,
-            "options": q.options,
+            "options": normalize_options(q.options),
             "difficulty": q.difficulty,
         })
 
@@ -791,7 +836,7 @@ async def get_wrong_questions(
             "answer_id": wa.id,
             "question_id": q.id,
             "stem": q.stem,
-            "options": q.options,
+            "options": normalize_options(q.options),
             "my_answer": wa.student_answer,
             "correct_answer": q.answer,
             "analysis": q.analysis,

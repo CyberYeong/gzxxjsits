@@ -1,20 +1,17 @@
 """
 个性化学习智能体 —— 面向学生
 功能：学习路径规划、练习题生成、进度追踪、个性化反馈
+优化：真正的SSE流式输出 + 历史上下文记忆
 """
 from __future__ import annotations
 import json
-from typing import Annotated, TypedDict
+from typing import AsyncGenerator
 
-from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from langchain_core.tools import tool
-from langgraph.graph import StateGraph, START, END
-from langgraph.graph.message import add_messages
-from langgraph.checkpoint.memory import MemorySaver
 from loguru import logger
 
 from app.services.llm_factory import get_llm, get_agent_llm
-from app.services.vector_service import vector_service
 
 
 # ===================== 系统提示词 =====================
@@ -67,13 +64,6 @@ KNOWLEDGE_CHAPTERS = {
 }
 
 
-class LearningState(TypedDict):
-    messages: Annotated[list, add_messages]
-    user_id: int
-    student_profile: dict
-    current_chapter: int | None
-    action: str  # chat/generate_question/get_path/get_report
-    response_data: dict
 
 
 # ===================== 工具函数 =====================
@@ -130,6 +120,7 @@ async def query_knowledge_graph(query: str, chapter: int = 0) -> str:
         JSON格式的相关知识点列表
     """
     try:
+        from app.services.vector_service import vector_service
         results = await vector_service.search_knowledge(
             query=query,
             chapter=chapter if chapter > 0 else None,
@@ -195,22 +186,22 @@ async def generate_practice_question(
                 # 尝试匹配知识点
                 kp = await KnowledgePoint.filter(chapter=chapter).first()
 
-                # 将选项 dict 转为 list 格式（与现有题库一致）
-                options_list = []
-                if isinstance(question_json.get("options"), dict):
-                    for key in ["A", "B", "C", "D"]:
-                        if key in question_json["options"]:
-                            options_list.append({
-                                "key": key,
-                                "text": question_json["options"][key],
-                            })
+                # options 用对象格式（与 normalize_options 一致）
+                options_dict = question_json.get("options", {})
+                if isinstance(options_dict, list):
+                    # 如果是数组格式，转为对象
+                    converted = {}
+                    for item in options_dict:
+                        if isinstance(item, dict) and "key" in item:
+                            converted[item["key"]] = item["text"]
+                    options_dict = converted
 
                 saved = await Question.create(
                     knowledge_point=kp,
                     q_type=q_type if q_type in ("single", "multiple", "fill", "code") else "single",
                     difficulty=difficulty,
                     stem=question_json.get("stem", ""),
-                    options=options_list if options_list else question_json.get("options", []),
+                    options=options_dict if options_dict else {"A": "选项A", "B": "选项B", "C": "选项C", "D": "选项D"},
                     answer=question_json.get("answer", ""),
                     analysis=question_json.get("analysis", ""),
                     source="ai_generated",
@@ -320,6 +311,37 @@ async def track_progress(student_id: int, chapter: int, mastery_level: int, corr
         return json.dumps({"status": "error", "message": str(e)})
 
 
+# ===================== 历史上下文加载 =====================
+
+async def load_chat_history(user_id: int, session_id: str, max_turns: int = 10) -> list:
+    """
+    从数据库加载最近对话历史，用于构建上下文
+    
+    Returns:
+        LangChain Message 列表（最新的 max_turns 轮对话）
+    """
+    try:
+        from app.models.learning import ChatMessage
+        messages = await (
+            ChatMessage.filter(user_id=user_id, session_id=session_id)
+            .order_by("-created_at")
+            .limit(max_turns * 2)  # 每轮2条（user+assistant）
+            .values("role", "content")
+        )
+        messages.reverse()  # 时间正序
+        
+        result = []
+        for m in messages:
+            if m["role"] == "user":
+                result.append(HumanMessage(content=m["content"]))
+            elif m["role"] == "assistant":
+                result.append(AIMessage(content=m["content"]))
+        return result
+    except Exception as e:
+        logger.warning(f"加载对话历史失败: {e}")
+        return []
+
+
 # ===================== 学习智能体类 =====================
 
 class LearningAgent:
@@ -344,11 +366,14 @@ class LearningAgent:
         content: str,
         session_id: str,
     ) -> str:
-        """处理学习请求"""
-        # 构建增强提示
-        messages = [
-            SystemMessage(content=LEARNING_SYSTEM_PROMPT),
-            HumanMessage(content=f"""
+        """处理学习请求（非流式，兼容保留）"""
+        # 加载历史上下文
+        history = await load_chat_history(user_id, session_id)
+        
+        # 构建消息列表
+        messages = [SystemMessage(content=LEARNING_SYSTEM_PROMPT)]
+        messages.extend(history)
+        messages.append(HumanMessage(content=f"""
 学生ID: {user_id}
 学生请求: {content}
 
@@ -359,8 +384,7 @@ class LearningAgent:
 4. 若是一般问题 → 直接用教育专业知识回答
 
 请用亲切、鼓励的语气回复，重点培养学生的计算思维和信息素养。
-"""),
-        ]
+"""))
 
         try:
             # 第一轮：生成工具调用或直接回复
@@ -398,6 +422,48 @@ class LearningAgent:
         except Exception as e:
             logger.error(f"学习智能体处理失败: {e}")
             return f"抱歉，在处理你的请求时遇到了问题。请尝试重新描述你的问题，或联系老师帮助。\n\n（错误信息：{str(e)}）"
+
+    async def handle_stream(
+        self,
+        user_id: int,
+        user_role: str,
+        content: str,
+        session_id: str,
+    ) -> AsyncGenerator[str, None]:
+        """
+        流式处理学习请求 — 真正的逐 token 输出
+        
+        策略：流式模式不绑定工具（避免 tool_call 导致空输出），
+        直接用纯 LLM 流式输出，保证用户始终能看到逐字响应。
+        工具调用场景走非流式 handle()。
+        
+        Yields:
+            逐个 token 字符串
+        """
+        # 加载历史上下文
+        history = await load_chat_history(user_id, session_id)
+        
+        # 构建消息列表
+        messages = [SystemMessage(content=LEARNING_SYSTEM_PROMPT)]
+        messages.extend(history)
+        messages.append(HumanMessage(content=f"""
+学生ID: {user_id}
+学生请求: {content}
+
+请用亲切、鼓励的语气回复，重点培养学生的计算思维和信息素养。
+如需查询知识图谱、生成练习题等，请直接基于你的专业知识回答，
+学生会通过专门的练习功能获取题目。
+"""))
+
+        try:
+            # 流式模式：不绑定工具，直接纯文本输出
+            async for chunk in self.llm.astream(messages):
+                if chunk.content:
+                    yield chunk.content
+
+        except Exception as e:
+            logger.error(f"学习智能体流式处理失败: {e}")
+            yield f"\n\n抱歉，处理请求时遇到问题，请稍后重试。（{str(e)}）"
 
 
 # 全局单例

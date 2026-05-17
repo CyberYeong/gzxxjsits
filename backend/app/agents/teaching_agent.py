@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 import json
-from typing import Annotated, TypedDict
+from typing import Annotated, TypedDict, AsyncGenerator
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_core.tools import tool
@@ -291,9 +291,13 @@ class TeachingAgent:
         session_id: str,
     ) -> str:
         """处理教学请求"""
-        messages = [
-            SystemMessage(content=TEACHING_SYSTEM_PROMPT),
-            HumanMessage(content=f"""
+        # 加载历史上下文
+        from app.agents.learning_agent import load_chat_history
+        history = await load_chat_history(user_id, session_id)
+
+        messages = [SystemMessage(content=TEACHING_SYSTEM_PROMPT)]
+        messages.extend(history)
+        messages.append(HumanMessage(content=f"""
 教师ID: {user_id}
 教师请求: {content}
 
@@ -302,8 +306,7 @@ class TeachingAgent:
 - 批改作业请求 → 使用 auto_grade_assignment
 - 资源推荐请求 → 使用 recommend_resources
 - 其他问题 → 直接提供专业建议
-"""),
-        ]
+"""))
 
         try:
             response = await self.llm_with_tools.ainvoke(messages)
@@ -337,6 +340,35 @@ class TeachingAgent:
         except Exception as e:
             logger.error(f"教学辅助智能体处理失败: {e}")
             return f"教学辅助服务暂时不可用，请稍后重试。\n（{str(e)}）"
+
+    async def handle_stream(
+        self,
+        user_id: int,
+        user_role: str,
+        content: str,
+        session_id: str,
+    ) -> AsyncGenerator[str, None]:
+        """流式处理教学请求 — 纯 LLM 流式输出，不绑定工具"""
+        from app.agents.learning_agent import load_chat_history
+        history = await load_chat_history(user_id, session_id)
+
+        messages = [SystemMessage(content=TEACHING_SYSTEM_PROMPT)]
+        messages.extend(history)
+        messages.append(HumanMessage(content=f"""
+教师ID: {user_id}
+教师请求: {content}
+
+请基于你的专业知识直接回答，如需学情数据请建议教师使用对应的学情分析功能。
+"""))
+
+        try:
+            async for chunk in self.llm.astream(messages):
+                if chunk.content:
+                    yield chunk.content
+
+        except Exception as e:
+            logger.error(f"教学辅助智能体流式处理失败: {e}")
+            yield f"\n\n教学辅助服务暂时不可用。\n（{str(e)}）"
 
 
 # 全局单例

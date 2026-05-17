@@ -92,11 +92,11 @@
             v-for="(opt, key) in currentQuestion.options"
             :key="key"
             class="option-item"
-            :class="{ selected: answers[currentQuestion.id] === getOptionKey(opt, key) }"
-            @click="selectAnswer(currentQuestion.id, getOptionKey(opt, key))"
+            :class="{ selected: answers[currentQuestion.id] === key }"
+            @click="selectAnswer(currentQuestion.id, key)"
           >
-            <span class="option-key">{{ getOptionKey(opt, key) }}</span>
-            <span class="option-text">{{ getOptionText(opt) }}</span>
+            <span class="option-key">{{ key }}</span>
+            <span class="option-text">{{ opt }}</span>
           </div>
         </div>
 
@@ -219,16 +219,6 @@ function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
   const s = seconds % 60
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-}
-
-function getOptionKey(opt: any, idx: number): string {
-  if (typeof opt === 'object' && opt.key) return opt.key
-  return String.fromCharCode(65 + idx)  // A, B, C, D
-}
-
-function getOptionText(opt: any): string {
-  if (typeof opt === 'object' && opt.text) return opt.text
-  return String(opt)
 }
 
 function selectAnswer(questionId: number, answer: string) {
